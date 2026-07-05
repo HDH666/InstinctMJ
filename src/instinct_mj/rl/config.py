@@ -32,6 +32,8 @@ class InstinctRlActorCriticCfg:
     actor_hidden_dims: tuple[int, ...] = (256, 128, 128)
     critic_hidden_dims: tuple[int, ...] = (256, 128, 128)
     activation: str = "elu"
+    num_one_step_obs: int | None = None
+    estimator: dict[str, Any] | None = None
     num_moe_experts: int | None = None
     moe_gate_hidden_dims: tuple[int, ...] | None = None
     encoder_configs: dict[str, Any] | None = None
@@ -187,6 +189,15 @@ class InstinctRlEncoderVaeActorCriticCfg(InstinctRlActorCriticCfg):
     """Encoder + VAE actor-critic."""
 
     class_name: str = "EncoderVaeActorCritic"
+
+
+@dataclass
+class InstinctRlHimActorCriticCfg(InstinctRlActorCriticCfg):
+    """HIM actor-critic with a history encoder and estimator."""
+
+    class_name: str = "HIMActorCritic"
+    num_one_step_obs: int | None = 45
+    estimator: dict[str, Any] | None = field(default_factory=dict)
 
 
 @dataclass

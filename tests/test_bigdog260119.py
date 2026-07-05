@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import torch
+from instinct_rl.runners.on_policy_runner import OnPolicyRunner
+from instinct_rl.storage import HIMRolloutStorage
 from mjlab.actuator import BuiltinPdActuatorCfg
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -14,9 +16,10 @@ from instinct_mj.assets.bigdog260119 import (
 )
 from instinct_mj.envs import InstinctRlEnv
 from instinct_mj.rl import InstinctRlVecEnvWrapper
+from instinct_mj.scripts.instinct_rl.play import PlayConfig, run_play
 from instinct_mj.tasks.bigdog260119 import mdp as bigdog_mdp
 from instinct_mj.tasks.bigdog260119.mdp import observations as bigdog_observations
-from instinct_mj.tasks.registry import list_tasks, load_env_cfg
+from instinct_mj.tasks.registry import list_tasks, load_env_cfg, load_instinct_rl_cfg
 
 
 def test_bigdog260119_tasks_are_registered() -> None:
@@ -51,6 +54,32 @@ def test_bigdog260119_cfg_uses_builtin_asset_and_position_pd_contract() -> None:
     assert action_cfg.actuator_names == BIGDOG260119_JOINT_NAMES
     assert action_cfg.scale == 0.25
     assert action_cfg.use_default_offset is True
+
+
+def test_bigdog260119_instinct_rl_cfg_uses_him_training_semantics() -> None:
+    cfg = load_instinct_rl_cfg("Instinct-Bigdog260119-Rough-v0")
+
+    assert cfg.policy.class_name == "HIMActorCritic"
+    assert cfg.policy.num_one_step_obs == 45
+    assert cfg.policy.actor_hidden_dims == (512, 256, 128)
+    assert cfg.policy.critic_hidden_dims == (512, 256, 128)
+    assert cfg.policy.estimator == {
+        "enc_hidden_dims": (128, 64, 16),
+        "tar_hidden_dims": (128, 64),
+        "num_prototype": 32,
+        "learning_rate": 1.0e-3,
+    }
+    assert cfg.algorithm.class_name == "HIMPPO"
+    assert cfg.algorithm.optimizer_class_name == "Adam"
+    assert cfg.num_steps_per_env == 100
+    assert cfg.max_iterations == 200_000
+    assert cfg.policy_observation_group == "policy"
+    assert cfg.critic_observation_group == "critic"
+
+    cfg_dict = cfg.to_dict()
+    assert cfg_dict["policy"]["class_name"] == "HIMActorCritic"
+    assert cfg_dict["policy"]["estimator"]["enc_hidden_dims"] == [128, 64, 16]
+    assert cfg_dict["algorithm"]["class_name"] == "HIMPPO"
 
 
 def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
@@ -233,3 +262,60 @@ def test_bigdog260119_wrapper_exposes_terminal_critic_observation() -> None:
         assert terminal_critic.device == wrapper.device
     finally:
         wrapper.close()
+
+
+def test_bigdog260119_him_runner_completes_short_rollout_update(tmp_path) -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-v0")
+    cfg.scene.num_envs = 1
+    cfg.episode_length_s = cfg.sim.mujoco.timestep * cfg.decimation
+
+    agent_cfg = load_instinct_rl_cfg("Instinct-Bigdog260119-Rough-v0")
+    agent_cfg.device = "cpu"
+    agent_cfg.num_steps_per_env = 2
+    agent_cfg.max_iterations = 1
+    agent_cfg.algorithm.num_learning_epochs = 1
+    agent_cfg.algorithm.num_mini_batches = 1
+
+    env = InstinctRlEnv(cfg=cfg, device="cpu")
+    wrapper = InstinctRlVecEnvWrapper(env)
+    try:
+        runner = OnPolicyRunner(wrapper, agent_cfg.to_dict(), log_dir=str(tmp_path), device="cpu")
+        assert isinstance(runner.alg.storage, HIMRolloutStorage)
+        assert runner.alg.storage.critic_observations.shape == (2, 1, 238)
+        assert runner.alg.storage.next_privileged_observations.shape == (2, 1, 238)
+
+        obs, extras = wrapper.get_observations()
+        critic_obs = extras["observations"]["critic"]
+        first_terminal_critic = None
+        for rollout_step in range(agent_cfg.num_steps_per_env):
+            obs, critic_obs, _rewards, _dones, infos = runner.rollout_step(obs, critic_obs)
+            if rollout_step == 0:
+                first_terminal_critic = infos["terminal_observations"]["critic"].clone()
+
+        assert first_terminal_critic is not None
+        assert torch.allclose(
+            runner.alg.storage.next_privileged_observations[0],
+            first_terminal_critic,
+        )
+
+        runner.alg.compute_returns(critic_obs)
+        losses, stats = runner.alg.update(0)
+        assert torch.isfinite(losses["surrogate_loss"])
+        assert torch.isfinite(losses["value_loss"])
+        assert torch.isfinite(stats["estimation_loss"])
+        assert torch.isfinite(stats["swap_loss"])
+    finally:
+        wrapper.close()
+
+
+def test_bigdog260119_play_entrypoint_starts_on_rough_terrain_headless() -> None:
+    run_play(
+        "Instinct-Bigdog260119-Rough-Play-v0",
+        PlayConfig(
+            agent="zero",
+            viewer="none",
+            max_steps=2,
+            num_envs=1,
+            device="cpu",
+        ),
+    )
