@@ -1,0 +1,22 @@
+# Bigdog260119 命名对照
+
+本目标任务族使用包内 `assets/resources/bigdog260119/xml/bigdog260119.xml` 作为运行时主资产，mesh 来自同级 `meshes_simplify/`。运行时不引用 `him_parkour` 路径。
+
+## Joint 顺序
+
+目标任务按 MJCF native joint 顺序控制 12 个关节：
+
+```text
+FR_hip_joint, FR_thigh_joint, FR_calf_joint,
+FL_hip_joint, FL_thigh_joint, FL_calf_joint,
+BR_hip_joint, BR_thigh_joint, BR_calf_joint,
+BL_hip_joint, BL_thigh_joint, BL_calf_joint
+```
+
+源任务默认关节角按名称映射：hip 为 `0.0`，thigh 为 `0.93`，calf 为 `-1.8`。
+
+## Body / Foot / Contact 命名
+
+源 XML 中主 body 为 `trunk_link`；四条腿 body 分别为 `{FR,FL,BR,BL}_hip_link`、`{FR,FL,BR,BL}_thigh_link`、`{FR,FL,BR,BL}_calf_link`。
+
+源任务 `asset.foot_name = "foot"` 对应 MJCF 中 class 为 `foot` 的末端 geom；这些 geom 没有显式 name，因此本 slice 记录脚端 body 为 `{FR,FL,BR,BL}_calf_link`。后续 contact sensor/reward slice 若需要脚端接触，应优先在目标任务内为 foot geom 建立稳定命名，再接入 mjlab `ContactSensorCfg`。
