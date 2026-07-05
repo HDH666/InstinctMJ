@@ -38,4 +38,21 @@ joint_pos_rel(12), joint_vel(12), actions(12)
 base_lin_vel(3), disturbance(3), height_scan(187)
 ```
 
-目标任务当前暴露 238 维 critic observation；`disturbance` 和 `height_scan` 在本 slice 中保留稳定占位，后续 terrain/domain randomization slice 接入实际数值时不得改变上述顺序。
+目标任务当前暴露 238 维 critic observation；`disturbance` 在本 slice 中保留稳定占位，`height_scan(187)` 已接入 `height_scanner` raycast sensor，不得改变上述顺序。
+
+## Rough terrain 对照
+
+源任务 rough terrain 配置来自 `him_parkour/legged_gym/legged_gym/envs/base/legged_robot_config.py` 和 `legged_gym/utils/terrain.py`：
+
+| Source terrain | Source proportion | Source scale | Target sub-terrain |
+| --- | ---: | --- | --- |
+| `smooth slope` | 0.1 | `slope = difficulty * 0.4`，源实现内部一半概率取反 | `smooth_slope` |
+| `rough slope up` | 0.1 | `slope = difficulty * 0.4`，roughness amplitude `0.01 + 0.07 * difficulty` | `rough_slope_up` |
+| `rough slope down` | 0.1 | `slope = -difficulty * 0.4`，roughness amplitude `0.01 + 0.07 * difficulty` | `rough_slope_down` |
+| `rough stairs up` | 0.3 | `step_height = 0.05 + 0.18 * difficulty`，`step_width = 0.3` | `rough_stairs_up` |
+| `rough stairs down` | 0.3 | `step_height = -(0.05 + 0.18 * difficulty)`，`step_width = 0.3` | `rough_stairs_down` |
+| `discrete` | 0.1 | obstacle height `0.05 + 0.12 * difficulty`，width `0.5..2.0`，rectangles `20` | `discrete` |
+
+目标任务使用 mjlab `TerrainGeneratorCfg` 和 InstinctMJ 现有 Perlin height-field subterrain cfg 复现上述有效组合；训练任务和 play/smoke 任务都使用 `terrain_type="generator"`、`size=(8.0, 8.0)`、`num_rows=10`、`num_cols=10`、`max_init_terrain_level=0`，不降级为平地。
+
+源任务 height measurement 网格为 `measured_points_x` 17 点乘 `measured_points_y` 11 点，共 187 点。目标任务的 `height_scanner` 使用同等 `1.6m x 1.0m` yaw-aligned grid，`resolution=0.1`；critic 观测中使用 `clip(root_z - 0.5 - hit_z, -1, 1) * 5.0` 对齐源任务 `height_measurements` 缩放。

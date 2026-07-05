@@ -3,6 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import torch
+from mjlab.actuator import BuiltinPdActuatorCfg
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab.envs.mdp.actions import JointPositionActionCfg
 
 import instinct_mj.tasks  # noqa: F401
 from instinct_mj.assets.bigdog260119 import (
@@ -11,10 +14,9 @@ from instinct_mj.assets.bigdog260119 import (
 )
 from instinct_mj.envs import InstinctRlEnv
 from instinct_mj.rl import InstinctRlVecEnvWrapper
+from instinct_mj.tasks.bigdog260119 import mdp as bigdog_mdp
+from instinct_mj.tasks.bigdog260119.mdp import observations as bigdog_observations
 from instinct_mj.tasks.registry import list_tasks, load_env_cfg
-from mjlab.actuator import BuiltinPdActuatorCfg
-from mjlab.envs import ManagerBasedRlEnv
-from mjlab.envs.mdp.actions import JointPositionActionCfg
 
 
 def test_bigdog260119_tasks_are_registered() -> None:
@@ -49,6 +51,54 @@ def test_bigdog260119_cfg_uses_builtin_asset_and_position_pd_contract() -> None:
     assert action_cfg.actuator_names == BIGDOG260119_JOINT_NAMES
     assert action_cfg.scale == 0.25
     assert action_cfg.use_default_offset is True
+
+
+def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
+    expected_mapping = {
+        "smooth_slope": ("smooth slope", 0.1),
+        "rough_slope_up": ("rough slope up", 0.1),
+        "rough_slope_down": ("rough slope down", 0.1),
+        "rough_stairs_up": ("rough stairs up", 0.3),
+        "rough_stairs_down": ("rough stairs down", 0.3),
+        "discrete": ("discrete", 0.1),
+    }
+
+    for task_name in ("Instinct-Bigdog260119-Rough-v0", "Instinct-Bigdog260119-Rough-Play-v0"):
+        cfg = load_env_cfg(task_name)
+        terrain = cfg.scene.terrain
+        assert terrain.terrain_type == "generator"
+        assert terrain.max_init_terrain_level == 0
+        assert terrain.terrain_generator is not None
+        assert terrain.terrain_generator.size == (8.0, 8.0)
+        assert terrain.terrain_generator.num_rows == 10
+        assert terrain.terrain_generator.num_cols == 10
+
+        sub_terrains = terrain.terrain_generator.sub_terrains
+        assert set(sub_terrains) == set(expected_mapping)
+        for mapped_name, (_source_name, source_proportion) in expected_mapping.items():
+            assert sub_terrains[mapped_name].proportion == source_proportion
+
+        sensor = next(sensor for sensor in cfg.scene.sensors if sensor.name == "height_scanner")
+        assert sensor.pattern.size == (1.6, 1.0)
+        assert sensor.pattern.resolution == 0.1
+
+
+def test_bigdog260119_height_scan_uses_source_meshgrid_order(monkeypatch) -> None:
+    class FakeEnv:
+        num_envs = 1
+
+    raw_grid_pattern_order = torch.linspace(-0.9, 0.9, 187, dtype=torch.float32).reshape(1, 187)
+    monkeypatch.setattr(
+        bigdog_observations.mjlab_mdp,
+        "height_scan",
+        lambda env, sensor_name, offset: raw_grid_pattern_order,
+    )
+
+    height_scan = bigdog_mdp.bigdog260119_height_scan(FakeEnv())
+
+    expected_source_order = raw_grid_pattern_order.view(1, 11, 17).transpose(1, 2).reshape(1, 187)
+    expected_source_order = torch.clip(expected_source_order, -1.0, 1.0) * 5.0
+    assert torch.equal(height_scan, expected_source_order)
 
 
 def test_bigdog260119_play_env_initializes_and_steps_zero_action() -> None:
@@ -98,6 +148,10 @@ def test_bigdog260119_wrapper_observation_contract() -> None:
         assert reward.shape == (1, 1)
         assert dones.shape == (1,)
         assert step_extras["observations"]["critic"].shape == (1, 238)
+        height_scan = step_extras["observations"]["critic"][:, -187:]
+        assert height_scan.shape == (1, 187)
+        assert height_scan.device == wrapper.device
+        assert torch.isfinite(height_scan).all()
 
         reset_obs, reset_extras = wrapper.reset()
         reset_frames = reset_extras["observations"]["policy"].reshape(1, 6, 45)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mjlab.envs.mdp as mjlab_mdp
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 
@@ -13,6 +14,13 @@ def _base_velocity_command(env: ManagerBasedRlEnv, command_name: str) -> torch.T
 
 def _zero_term(env: ManagerBasedRlEnv, width: int) -> torch.Tensor:
     return torch.zeros(env.num_envs, width, device=env.device)
+
+
+def bigdog260119_height_scan(env: ManagerBasedRlEnv, sensor_name: str = "height_scanner") -> torch.Tensor:
+    """Source height-measurement order and scaling for the privileged critic."""
+    heights = mjlab_mdp.height_scan(env, sensor_name=sensor_name, offset=0.5)
+    heights = heights.view(env.num_envs, 11, 17).transpose(1, 2).reshape(env.num_envs, 187)
+    return torch.clip(heights, -1.0, 1.0) * 5.0
 
 
 def bigdog260119_policy_frame(env: ManagerBasedRlEnv, command_name: str = "base_velocity") -> torch.Tensor:
@@ -33,7 +41,11 @@ def bigdog260119_policy_frame(env: ManagerBasedRlEnv, command_name: str = "base_
     )
 
 
-def bigdog260119_privileged_frame(env: ManagerBasedRlEnv, command_name: str = "base_velocity") -> torch.Tensor:
+def bigdog260119_privileged_frame(
+    env: ManagerBasedRlEnv,
+    command_name: str = "base_velocity",
+    height_sensor_name: str = "height_scanner",
+) -> torch.Tensor:
     """Source privileged critic single-frame order."""
     robot = env.scene["robot"]
     return torch.cat(
@@ -41,7 +53,7 @@ def bigdog260119_privileged_frame(env: ManagerBasedRlEnv, command_name: str = "b
             bigdog260119_policy_frame(env, command_name),
             robot.data.root_link_lin_vel_b * 2.0,
             _zero_term(env, 3),
-            _zero_term(env, 187),
+            bigdog260119_height_scan(env, sensor_name=height_sensor_name),
         ),
         dim=-1,
     )
