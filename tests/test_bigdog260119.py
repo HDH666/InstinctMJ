@@ -9,6 +9,8 @@ from instinct_mj.assets.bigdog260119 import (
     BIGDOG260119_JOINT_NAMES,
     BIGDOG260119_MJCF_PATH,
 )
+from instinct_mj.envs import InstinctRlEnv
+from instinct_mj.rl import InstinctRlVecEnvWrapper
 from instinct_mj.tasks.registry import list_tasks, load_env_cfg
 from mjlab.actuator import BuiltinPdActuatorCfg
 from mjlab.envs import ManagerBasedRlEnv
@@ -66,3 +68,58 @@ def test_bigdog260119_play_env_initializes_and_steps_zero_action() -> None:
         assert truncated.shape == (1,)
     finally:
         env.close()
+
+
+def test_bigdog260119_wrapper_observation_contract() -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-Play-v0")
+    env = InstinctRlEnv(cfg=cfg, device="cpu")
+    wrapper = InstinctRlVecEnvWrapper(env)
+    try:
+        assert wrapper.num_actions == 12
+        assert wrapper.num_obs == 270
+        assert wrapper.num_critic_obs == 238
+
+        obs, extras = wrapper.reset()
+        assert obs.shape == (1, 270)
+        assert extras["observations"]["policy"].shape == (1, 270)
+        assert extras["observations"]["critic"].shape == (1, 238)
+
+        obs_format = wrapper.get_obs_format()
+        assert obs_format["policy"] == {"source_policy_frame": (270,)}
+        assert obs_format["critic"] == {"source_privileged_frame": (238,)}
+
+        policy_frames = extras["observations"]["policy"].reshape(1, 6, 45)
+        assert torch.allclose(policy_frames[:, 1:], policy_frames[:, :1].expand(-1, 5, -1))
+
+        zero_action = torch.zeros(wrapper.num_envs, wrapper.num_actions, device=wrapper.device)
+        next_obs, reward, dones, step_extras = wrapper.step(zero_action)
+
+        assert next_obs.shape == (1, 270)
+        assert reward.shape == (1, 1)
+        assert dones.shape == (1,)
+        assert step_extras["observations"]["critic"].shape == (1, 238)
+
+        reset_obs, reset_extras = wrapper.reset()
+        reset_frames = reset_extras["observations"]["policy"].reshape(1, 6, 45)
+        assert reset_obs.shape == (1, 270)
+        assert torch.allclose(reset_frames[:, 1:], reset_frames[:, :1].expand(-1, 5, -1))
+    finally:
+        wrapper.close()
+
+
+def test_bigdog260119_wrapper_exposes_terminal_critic_observation() -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-Play-v0")
+    cfg.episode_length_s = cfg.sim.mujoco.timestep * cfg.decimation
+    env = InstinctRlEnv(cfg=cfg, device="cpu")
+    wrapper = InstinctRlVecEnvWrapper(env)
+    try:
+        wrapper.reset()
+        zero_action = torch.zeros(wrapper.num_envs, wrapper.num_actions, device=wrapper.device)
+        _obs, _reward, dones, extras = wrapper.step(zero_action)
+
+        assert dones.tolist() == [1]
+        terminal_critic = extras["terminal_observations"]["critic"]
+        assert terminal_critic.shape == (1, 238)
+        assert terminal_critic.device == wrapper.device
+    finally:
+        wrapper.close()

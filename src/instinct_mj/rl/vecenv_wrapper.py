@@ -145,7 +145,10 @@ class InstinctRlVecEnvWrapper(VecEnv):
 
         # MultiRewardManager returns dict[str, Tensor]; stack into (num_envs, N).
         if isinstance(rewards, dict):
-            rewards = torch.stack(list(rewards.values()), dim=-1)
+            if len(rewards) == 0:
+                rewards = torch.zeros(self.num_envs, 1, device=self.device)
+            else:
+                rewards = torch.stack(list(rewards.values()), dim=-1)
         if rewards.ndim == 1:
             rewards = rewards.unsqueeze(1)
         return packed_obs["policy"], rewards, dones, extras

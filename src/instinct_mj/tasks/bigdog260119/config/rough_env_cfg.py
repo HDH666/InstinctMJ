@@ -10,10 +10,12 @@ from mjlab.managers import ObservationTermCfg as ObsTerm
 from mjlab.managers import TerminationTermCfg as DoneTerm
 from mjlab.scene import SceneCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
+from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.viewer.viewer_config import ViewerConfig
 
 from instinct_mj.assets.bigdog260119 import BIGDOG260119_JOINT_NAMES, get_bigdog260119_robot_cfg
+from instinct_mj.tasks.bigdog260119 import mdp as bigdog_mdp
 
 
 def _scene_cfg(play: bool) -> SceneCfg:
@@ -38,25 +40,26 @@ def _actions_cfg() -> dict[str, JointPositionActionCfg]:
 
 
 def _observations_cfg() -> dict[str, ObsGroup]:
-    policy_terms = {
-        "base_ang_vel": ObsTerm(func=mdp.base_ang_vel),
-        "projected_gravity": ObsTerm(func=mdp.projected_gravity),
-        "joint_pos": ObsTerm(func=mdp.joint_pos_rel),
-        "joint_vel": ObsTerm(func=mdp.joint_vel_rel),
-        "actions": ObsTerm(func=mdp.last_action),
-    }
-    critic_terms = {
-        "base_lin_vel": ObsTerm(func=mdp.base_lin_vel),
-        **policy_terms,
-    }
     return {
         "policy": ObsGroup(
-            terms=policy_terms,
+            terms={
+                "source_policy_frame": ObsTerm(
+                    func=bigdog_mdp.bigdog260119_policy_frame,
+                    params={"command_name": "base_velocity"},
+                    history_length=6,
+                    flatten_history_dim=True,
+                ),
+            },
             concatenate_terms=True,
             enable_corruption=False,
         ),
         "critic": ObsGroup(
-            terms=critic_terms,
+            terms={
+                "source_privileged_frame": ObsTerm(
+                    func=bigdog_mdp.bigdog260119_privileged_frame,
+                    params={"command_name": "base_velocity"},
+                ),
+            },
             concatenate_terms=True,
             enable_corruption=False,
         ),
@@ -69,6 +72,22 @@ def _terminations_cfg() -> dict[str, DoneTerm]:
     }
 
 
+def _commands_cfg() -> dict[str, UniformVelocityCommandCfg]:
+    return {
+        "base_velocity": UniformVelocityCommandCfg(
+            entity_name="robot",
+            resampling_time_range=(10.0, 10.0),
+            heading_command=True,
+            ranges=UniformVelocityCommandCfg.Ranges(
+                lin_vel_x=(-1.0, 1.0),
+                lin_vel_y=(-0.6, 0.6),
+                ang_vel_z=(-1.5, 1.5),
+                heading=(-3.14, 3.14),
+            ),
+        )
+    }
+
+
 def bigdog260119_rough_env_cfg(*, play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = ManagerBasedRlEnvCfg(
         scene=_scene_cfg(play=play),
@@ -76,7 +95,7 @@ def bigdog260119_rough_env_cfg(*, play: bool = False) -> ManagerBasedRlEnvCfg:
         observations=_observations_cfg(),
         rewards={},
         terminations=_terminations_cfg(),
-        commands={},
+        commands=_commands_cfg(),
         curriculum={},
         viewer=ViewerConfig(
             lookat=(0.0, 0.0, 0.0),
