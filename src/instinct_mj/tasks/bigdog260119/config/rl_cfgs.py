@@ -36,6 +36,7 @@ def bigdog260119_instinct_rl_cfg() -> InstinctRlOnPolicyRunnerCfg:
         log_interval=10,
         experiment_name="rough_bigdog",
         run_name="",
+        ckpt_manipulator="strict_him_source_checkpoint",
         policy_observation_group="policy",
         critic_observation_group="critic",
     )

@@ -73,6 +73,7 @@ def test_bigdog260119_instinct_rl_cfg_uses_him_training_semantics() -> None:
     assert cfg.algorithm.optimizer_class_name == "Adam"
     assert cfg.num_steps_per_env == 100
     assert cfg.max_iterations == 200_000
+    assert cfg.ckpt_manipulator == "strict_him_source_checkpoint"
     assert cfg.policy_observation_group == "policy"
     assert cfg.critic_observation_group == "critic"
 
@@ -80,6 +81,7 @@ def test_bigdog260119_instinct_rl_cfg_uses_him_training_semantics() -> None:
     assert cfg_dict["policy"]["class_name"] == "HIMActorCritic"
     assert cfg_dict["policy"]["estimator"]["enc_hidden_dims"] == [128, 64, 16]
     assert cfg_dict["algorithm"]["class_name"] == "HIMPPO"
+    assert cfg_dict["ckpt_manipulator"] == "strict_him_source_checkpoint"
 
 
 def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
@@ -317,5 +319,38 @@ def test_bigdog260119_play_entrypoint_starts_on_rough_terrain_headless() -> None
             max_steps=2,
             num_envs=1,
             device="cpu",
+        ),
+    )
+
+
+def test_bigdog260119_play_entrypoint_loads_source_him_checkpoint(tmp_path) -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-v0")
+    cfg.scene.num_envs = 1
+
+    agent_cfg = load_instinct_rl_cfg("Instinct-Bigdog260119-Rough-v0")
+    agent_cfg.device = "cpu"
+    agent_cfg.num_steps_per_env = 1
+
+    env = InstinctRlEnv(cfg=cfg, device="cpu")
+    wrapper = InstinctRlVecEnvWrapper(env)
+    try:
+        runner = OnPolicyRunner(wrapper, agent_cfg.to_dict(), log_dir=None, device="cpu")
+        source_checkpoint = runner.alg.state_dict()
+        source_checkpoint["iter"] = 3
+        source_checkpoint["infos"] = {"source": "him_parkour"}
+        checkpoint_path = tmp_path / "source_him_model.pt"
+        torch.save(source_checkpoint, checkpoint_path)
+    finally:
+        wrapper.close()
+
+    run_play(
+        "Instinct-Bigdog260119-Rough-Play-v0",
+        PlayConfig(
+            agent="trained",
+            viewer="none",
+            max_steps=1,
+            num_envs=1,
+            device="cpu",
+            checkpoint_file=str(checkpoint_path),
         ),
     )
