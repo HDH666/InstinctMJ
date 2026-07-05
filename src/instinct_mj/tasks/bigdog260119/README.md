@@ -56,3 +56,41 @@ base_lin_vel(3), disturbance(3), height_scan(187)
 目标任务使用 mjlab `TerrainGeneratorCfg` 和 InstinctMJ 现有 Perlin height-field subterrain cfg 复现上述有效组合；训练任务和 play/smoke 任务都使用 `terrain_type="generator"`、`size=(8.0, 8.0)`、`num_rows=10`、`num_cols=10`、`max_init_terrain_level=0`，不降级为平地。
 
 源任务 height measurement 网格为 `measured_points_x` 17 点乘 `measured_points_y` 11 点，共 187 点。目标任务的 `height_scanner` 使用同等 `1.6m x 1.0m` yaw-aligned grid，`resolution=0.1`；critic 观测中使用 `clip(root_z - 0.5 - hit_z, -1, 1) * 5.0` 对齐源任务 `height_measurements` 缩放。
+
+## Reward / Termination / Randomization 对照
+
+目标任务第一版只迁移源任务权重非零的 reward/penalty；源任务权重为 `0.0` 或 `-0.0` 的项不进入本 slice 行为要求。
+
+| Source item | Source config | Target expression | Known difference |
+| --- | --- | --- | --- |
+| `tracking_lin_vel` | weight `1.0`, `exp(-xy_error / 0.25)` | `bigdog_mdp.tracking_lin_vel` | 无 |
+| `tracking_ang_vel` | weight `0.5`, `exp(-yaw_error / 0.25)` | `bigdog_mdp.tracking_ang_vel` | 无 |
+| `lin_vel_z` | weight `-2.0` | root body-frame z linear velocity squared | 无 |
+| `ang_vel_xy` | weight `-0.05` | root body-frame xy angular velocity squared | 无 |
+| `orientation` | weight `-0.4` | projected gravity xy squared | 无 |
+| `dof_acc` | weight `-2.5e-7` | mjlab `joint_acc` squared | mjlab 直接读 MuJoCo `qacc`，源任务用上一帧速度差分 |
+| `joint_power` | weight `-2e-6` | `abs(joint_vel) * abs(qfrc_actuator)` | 使用 MuJoCo joint-space actuator force 对齐源 `torques` |
+| `base_height` | weight `-5.0`, target `0.55` | root z minus `height_scanner` mean terrain height | 源任务使用独立 base-height sample grid；目标任务复用 raycast terrain samples |
+| `foot_clearance` | weight `-0.01`, target `-0.35` in body frame | calf-link body-frame z error times lateral velocity | 源 foot geom 未稳定命名，目标任务用 calf-link body 近似脚端 |
+| `action_rate` | weight `-0.02` | raw policy action delta squared | 无 |
+| `smoothness` | weight `-0.02` | second-order raw policy action delta squared | 无 |
+| `collision` | weight `-1.0`, `penalize_contacts_on=["thigh","base"]`, threshold `0.1` | `penalized_contact_forces` body contact sensor | MuJoCo contact sensor 读 body-terrain contact，不读 PhysX net contact tensor |
+| `dof_pos_limits` | weight `-100.0`, hip `[-0.25,0.25]`, thigh `[-1.6,2.35]`, calf `[-2.8,-1.6]` | explicit source soft limit ranges by joint type | 无 |
+| `torque_var` | weight `-1e-4`, active only near zero command | per hip/thigh/calf torque variance from `qfrc_actuator` | 使用 MuJoCo joint-space actuator force 对齐源 `torques` |
+| `hip_pos` | weight `-0.5`, active only when moving | hip joint default-position squared error | 无 |
+
+| Source termination | Source config | Target expression | Known difference |
+| --- | --- | --- | --- |
+| Base contact | `terminate_after_contacts_on=["base"]`, force norm `> 1.0` | `base_contact_forces` body contact sensor on `trunk_link` | MuJoCo contact sensor 替代 PhysX net contact tensor |
+| Time out | `episode_length_s=20.0`, `time_out_buf` | mjlab `time_out`, `time_out=True` | 无 |
+
+| Source randomization | Source config | Target expression | Known difference |
+| --- | --- | --- | --- |
+| Payload mass | `payload_mass_range=[-1,2]` on base | startup `dr.body_mass(operation="add")` on `trunk_link` | mjlab 只改 mass，不改 inertia，符合源 payload 语义 |
+| COM displacement | `com_displacement_range=[-0.05,0.05]` | startup `dr.body_com_offset(operation="add")` on `trunk_link` | 无 |
+| Friction | `friction_range=[0.2,1.25]` | startup `dr.geom_friction(operation="abs")` over robot geoms | 源随机 rigid shape friction；目标任务 geoms 未命名，按 robot geoms 统一随机 |
+| Kp/Kd | `kp_range=[0.9,1.1]`, `kd_range=[0.9,1.1]` | reset `dr.pd_gains(operation="scale")` | 无 |
+| Torque | `torque_range=[0.9,1.1]` | reset `dr.effort_limits(operation="scale")` | 源乘 torque output；目标任务等价缩放 actuator effort limit |
+| Initial joint position | `default_dof_pos * uniform(0.5,1.5)` | reset `reset_joints_by_source_scale` | 无 |
+| Disturbance | force range `[-30,30]`, interval `8` steps | step `apply_source_disturbance` on `trunk_link` | 目标任务缓存当前 force 并写入 critic `disturbance(3)` |
+| Push robot | `push_interval_s=16`, xy velocity `[-1,1]` | interval `push_by_setting_velocity`, global interval `16s` | 无 |

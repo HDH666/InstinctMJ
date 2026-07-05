@@ -16,6 +16,14 @@ def _zero_term(env: ManagerBasedRlEnv, width: int) -> torch.Tensor:
     return torch.zeros(env.num_envs, width, device=env.device)
 
 
+def bigdog260119_disturbance(env: ManagerBasedRlEnv) -> torch.Tensor:
+    """Current source disturbance force exposed to the privileged critic."""
+    disturbance = getattr(env, "_bigdog260119_disturbance", None)
+    if disturbance is None:
+        return _zero_term(env, 3)
+    return disturbance
+
+
 def bigdog260119_height_scan(env: ManagerBasedRlEnv, sensor_name: str = "height_scanner") -> torch.Tensor:
     """Source height-measurement order and scaling for the privileged critic."""
     heights = mjlab_mdp.height_scan(env, sensor_name=sensor_name, offset=0.5)
@@ -52,7 +60,7 @@ def bigdog260119_privileged_frame(
         (
             bigdog260119_policy_frame(env, command_name),
             robot.data.root_link_lin_vel_b * 2.0,
-            _zero_term(env, 3),
+            bigdog260119_disturbance(env),
             bigdog260119_height_scan(env, sensor_name=height_sensor_name),
         ),
         dim=-1,

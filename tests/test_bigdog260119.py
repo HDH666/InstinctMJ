@@ -83,6 +83,58 @@ def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
         assert sensor.pattern.resolution == 0.1
 
 
+def test_bigdog260119_reward_termination_and_randomization_contract() -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-v0")
+
+    expected_rewards = {
+        "tracking_lin_vel": 1.0,
+        "tracking_ang_vel": 0.5,
+        "lin_vel_z": -2.0,
+        "ang_vel_xy": -0.05,
+        "orientation": -0.4,
+        "dof_acc": -2.5e-7,
+        "joint_power": -2e-6,
+        "base_height": -5.0,
+        "foot_clearance": -0.01,
+        "action_rate": -0.02,
+        "smoothness": -0.02,
+        "collision": -1.0,
+        "dof_pos_limits": -100.0,
+        "torque_var": -1e-4,
+        "hip_pos": -0.5,
+    }
+    assert set(cfg.rewards) == set(expected_rewards)
+    for reward_name, weight in expected_rewards.items():
+        assert cfg.rewards[reward_name].weight == weight
+
+    assert set(cfg.terminations) == {"base_contact", "time_out"}
+    assert cfg.terminations["base_contact"].time_out is False
+    assert cfg.terminations["time_out"].time_out is True
+
+    expected_events = {
+        "payload_mass": "startup",
+        "base_com": "startup",
+        "friction": "startup",
+        "actuator_gains": "reset",
+        "torque_limits": "reset",
+        "reset_base": "reset",
+        "reset_robot_joints": "reset",
+        "push_robot": "interval",
+        "disturbance": "step",
+    }
+    assert {name: term.mode for name, term in cfg.events.items()} == expected_events
+    assert cfg.events["payload_mass"].params["ranges"] == (-1.0, 2.0)
+    assert cfg.events["base_com"].params["ranges"] == (-0.05, 0.05)
+    assert cfg.events["friction"].params["ranges"] == (0.2, 1.25)
+    assert cfg.events["actuator_gains"].params["kp_range"] == (0.9, 1.1)
+    assert cfg.events["actuator_gains"].params["kd_range"] == (0.9, 1.1)
+    assert cfg.events["torque_limits"].params["effort_limit_range"] == (0.9, 1.1)
+    assert cfg.events["reset_robot_joints"].params["position_scale_range"] == (0.5, 1.5)
+    assert cfg.events["disturbance"].params["force_range"] == (-30.0, 30.0)
+    assert cfg.events["disturbance"].params["interval_steps"] == 8
+    assert cfg.events["push_robot"].interval_range_s == (16.0, 16.0)
+
+
 def test_bigdog260119_height_scan_uses_source_meshgrid_order(monkeypatch) -> None:
     class FakeEnv:
         num_envs = 1
@@ -152,6 +204,10 @@ def test_bigdog260119_wrapper_observation_contract() -> None:
         assert height_scan.shape == (1, 187)
         assert height_scan.device == wrapper.device
         assert torch.isfinite(height_scan).all()
+        disturbance = step_extras["observations"]["critic"][:, 48:51]
+        assert disturbance.shape == (1, 3)
+        assert disturbance.device == wrapper.device
+        assert torch.isfinite(disturbance).all()
 
         reset_obs, reset_extras = wrapper.reset()
         reset_frames = reset_extras["observations"]["policy"].reshape(1, 6, 45)
