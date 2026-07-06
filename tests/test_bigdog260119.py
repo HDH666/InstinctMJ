@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import mujoco
 import torch
 from instinct_rl.runners.on_policy_runner import OnPolicyRunner
 from instinct_rl.storage import HIMRolloutStorage
 from mjlab.actuator import BuiltinPdActuatorCfg
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.envs.mdp.actions import JointPositionActionCfg
+from mjlab.terrains.terrain_generator import TerrainGenerator
 
 import instinct_mj.tasks  # noqa: F401
 from instinct_mj.assets.bigdog260119 import (
@@ -18,6 +20,9 @@ from instinct_mj.envs import InstinctRlEnv
 from instinct_mj.rl import InstinctRlVecEnvWrapper
 from instinct_mj.scripts.instinct_rl.play import PlayConfig, run_play
 from instinct_mj.tasks.bigdog260119 import mdp as bigdog_mdp
+from instinct_mj.tasks.bigdog260119.config.rough_env_cfg import (
+    BIGDOG260119_ROUGH_TERRAINS_CFG,
+)
 from instinct_mj.tasks.bigdog260119.mdp import observations as bigdog_observations
 from instinct_mj.tasks.registry import list_tasks, load_env_cfg, load_instinct_rl_cfg
 
@@ -85,14 +90,18 @@ def test_bigdog260119_instinct_rl_cfg_uses_him_training_semantics() -> None:
 
 
 def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
-    expected_mapping = {
-        "smooth_slope": ("smooth slope", 0.1),
-        "rough_slope_up": ("rough slope up", 0.1),
-        "rough_slope_down": ("rough slope down", 0.1),
-        "rough_stairs_up": ("rough stairs up", 0.3),
-        "rough_stairs_down": ("rough stairs down", 0.3),
-        "discrete": ("discrete", 0.1),
-    }
+    expected_columns = (
+        ("smooth_slope", "smooth slope"),
+        ("rough_slope_up", "rough slope up"),
+        ("rough_slope_down", "rough slope down"),
+        ("rough_stairs_up_0", "rough stairs up"),
+        ("rough_stairs_up_1", "rough stairs up"),
+        ("rough_stairs_up_2", "rough stairs up"),
+        ("rough_stairs_down_0", "rough stairs down"),
+        ("rough_stairs_down_1", "rough stairs down"),
+        ("rough_stairs_down_2", "rough stairs down"),
+        ("discrete", "discrete"),
+    )
 
     for task_name in ("Instinct-Bigdog260119-Rough-v0", "Instinct-Bigdog260119-Rough-Play-v0"):
         cfg = load_env_cfg(task_name)
@@ -100,18 +109,34 @@ def test_bigdog260119_rough_tasks_use_source_mapped_training_terrain() -> None:
         assert terrain.terrain_type == "generator"
         assert terrain.max_init_terrain_level == 0
         assert terrain.terrain_generator is not None
-        assert terrain.terrain_generator.size == (8.0, 8.0)
+        assert terrain.terrain_generator.size == (10.0, 10.0)
         assert terrain.terrain_generator.num_rows == 10
         assert terrain.terrain_generator.num_cols == 10
 
         sub_terrains = terrain.terrain_generator.sub_terrains
-        assert set(sub_terrains) == set(expected_mapping)
-        for mapped_name, (_source_name, source_proportion) in expected_mapping.items():
-            assert sub_terrains[mapped_name].proportion == source_proportion
+        assert tuple(sub_terrains) == tuple(
+            column_name for column_name, _source_name in expected_columns
+        )
+        for column_name, _source_name in expected_columns:
+            assert sub_terrains[column_name].proportion == 0.1
 
         sensor = next(sensor for sensor in cfg.scene.sensors if sensor.name == "height_scanner")
         assert sensor.pattern.size == (1.6, 1.0)
         assert sensor.pattern.resolution == 0.1
+
+
+def test_bigdog260119_terrain_cell_spacing_matches_source_task() -> None:
+    spec = mujoco.MjSpec()
+    generator = TerrainGenerator(BIGDOG260119_ROUGH_TERRAINS_CFG, device="cpu")
+    generator.compile(spec)
+
+    origins = generator.terrain_origins
+    assert origins.shape[:2] == (10, 10)
+    assert origins[1, 0, 0] - origins[0, 0, 0] == 10.0
+    assert origins[0, 1, 1] - origins[0, 0, 1] == 10.0
+    for sub_terrain in BIGDOG260119_ROUGH_TERRAINS_CFG.sub_terrains.values():
+        assert sub_terrain.size == (10.0, 10.0)
+        assert sub_terrain.border_width == 1.0
 
 
 def test_bigdog260119_reward_termination_and_randomization_contract() -> None:

@@ -82,6 +82,12 @@ BIGDOG260119_TERRAIN_SOURCE_MAP = (
     ),
 )
 
+BIGDOG260119_SOURCE_TERRAIN_SIZE = 8.0
+BIGDOG260119_SOURCE_TERRAIN_GAP = 1.0
+BIGDOG260119_TERRAIN_CELL_SIZE = (
+    BIGDOG260119_SOURCE_TERRAIN_SIZE + 2.0 * BIGDOG260119_SOURCE_TERRAIN_GAP
+)
+
 
 def _roughness_cfg() -> PerlinPlaneTerrainCfg:
     return PerlinPlaneTerrainCfg(
@@ -94,78 +100,72 @@ def _roughness_cfg() -> PerlinPlaneTerrainCfg:
     )
 
 
+def _slope_cfg(
+    *,
+    rough: bool = False,
+    inverted: bool = False,
+) -> PerlinPyramidSlopedTerrainCfg:
+    return PerlinPyramidSlopedTerrainCfg(
+        proportion=0.1,
+        slope_range=(0.0, 0.4),
+        platform_width=3.0,
+        inverted=inverted,
+        border_width=BIGDOG260119_SOURCE_TERRAIN_GAP,
+        horizontal_scale=0.05,
+        vertical_scale=0.005,
+        slope_threshold=1.5,
+        perlin_cfg=_roughness_cfg() if rough else None,
+    )
+
+
+def _stairs_cfg(*, inverted: bool = False) -> PerlinPyramidStairsTerrainCfg:
+    return PerlinPyramidStairsTerrainCfg(
+        proportion=0.1,
+        step_height_range=(0.05, 0.23),
+        step_width=0.3,
+        platform_width=3.0,
+        inverted=inverted,
+        border_width=BIGDOG260119_SOURCE_TERRAIN_GAP,
+        horizontal_scale=0.05,
+        vertical_scale=0.005,
+        slope_threshold=1.5,
+    )
+
+
+def _discrete_cfg() -> PerlinDiscreteObstaclesTerrainCfg:
+    return PerlinDiscreteObstaclesTerrainCfg(
+        proportion=0.1,
+        obstacle_height_mode="fixed",
+        obstacle_height_range=(0.05, 0.17),
+        obstacle_width_range=(0.5, 2.0),
+        num_obstacles=20,
+        platform_width=3.0,
+        border_width=BIGDOG260119_SOURCE_TERRAIN_GAP,
+        horizontal_scale=0.05,
+        vertical_scale=0.005,
+        slope_threshold=1.5,
+    )
+
+
 BIGDOG260119_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
     seed=0,
     curriculum=True,
-    size=(8.0, 8.0),
+    size=(BIGDOG260119_TERRAIN_CELL_SIZE, BIGDOG260119_TERRAIN_CELL_SIZE),
     border_width=30.0,
     num_rows=10,
     num_cols=10,
     add_lights=True,
     sub_terrains={
-        "smooth_slope": PerlinPyramidSlopedTerrainCfg(
-            proportion=0.1,
-            slope_range=(0.0, 0.4),
-            platform_width=3.0,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-        ),
-        "rough_slope_up": PerlinPyramidSlopedTerrainCfg(
-            proportion=0.1,
-            slope_range=(0.0, 0.4),
-            platform_width=3.0,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-            perlin_cfg=_roughness_cfg(),
-        ),
-        "rough_slope_down": PerlinPyramidSlopedTerrainCfg(
-            proportion=0.1,
-            slope_range=(0.0, 0.4),
-            platform_width=3.0,
-            inverted=True,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-            perlin_cfg=_roughness_cfg(),
-        ),
-        "rough_stairs_up": PerlinPyramidStairsTerrainCfg(
-            proportion=0.3,
-            step_height_range=(0.05, 0.23),
-            step_width=0.3,
-            platform_width=3.0,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-        ),
-        "rough_stairs_down": PerlinPyramidStairsTerrainCfg(
-            proportion=0.3,
-            step_height_range=(0.05, 0.23),
-            step_width=0.3,
-            platform_width=3.0,
-            inverted=True,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-        ),
-        "discrete": PerlinDiscreteObstaclesTerrainCfg(
-            proportion=0.1,
-            obstacle_height_mode="fixed",
-            obstacle_height_range=(0.05, 0.17),
-            obstacle_width_range=(0.5, 2.0),
-            num_obstacles=20,
-            platform_width=3.0,
-            border_width=0.0,
-            horizontal_scale=0.05,
-            vertical_scale=0.005,
-            slope_threshold=1.5,
-        ),
+        "smooth_slope": _slope_cfg(),
+        "rough_slope_up": _slope_cfg(rough=True),
+        "rough_slope_down": _slope_cfg(rough=True, inverted=True),
+        "rough_stairs_up_0": _stairs_cfg(),
+        "rough_stairs_up_1": _stairs_cfg(),
+        "rough_stairs_up_2": _stairs_cfg(),
+        "rough_stairs_down_0": _stairs_cfg(inverted=True),
+        "rough_stairs_down_1": _stairs_cfg(inverted=True),
+        "rough_stairs_down_2": _stairs_cfg(inverted=True),
+        "discrete": _discrete_cfg(),
     },
 )
 
