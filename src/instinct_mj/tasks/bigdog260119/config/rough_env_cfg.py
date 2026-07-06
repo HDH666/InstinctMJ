@@ -233,11 +233,9 @@ def _observations_cfg() -> dict[str, ObsGroup]:
     return {
         "policy": ObsGroup(
             terms={
-                "source_policy_frame": ObsTerm(
-                    func=bigdog_mdp.bigdog260119_policy_frame,
-                    params={"command_name": "base_velocity"},
-                    history_length=6,
-                    flatten_history_dim=True,
+                "source_policy_history": ObsTerm(
+                    func=bigdog_mdp.Bigdog260119SourcePolicyHistory,
+                    params={"command_name": "base_velocity", "history_length": 6},
                 ),
             },
             concatenate_terms=True,

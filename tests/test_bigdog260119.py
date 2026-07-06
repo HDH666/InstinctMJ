@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import mujoco
 import torch
+from instinct_rl.utils.ckpt_manipulator import (
+    bigdog260119_source_to_mjcf_action_permutation,
+    bigdog260119_source_to_mjcf_policy_frame_permutation,
+)
 from instinct_rl.runners.on_policy_runner import OnPolicyRunner
 from instinct_rl.storage import HIMRolloutStorage
 from mjlab.actuator import BuiltinPdActuatorCfg
@@ -26,6 +31,20 @@ from instinct_mj.tasks.bigdog260119.config.rough_env_cfg import (
 from instinct_mj.tasks.bigdog260119.mdp import observations as bigdog_observations
 from instinct_mj.tasks.registry import list_tasks, load_env_cfg, load_instinct_rl_cfg
 
+SOURCE_BIGDOG260119_URDF_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "him_parkour/legged_gym/resources/robots/bigdog260119/urdf/bigdog260119.urdf"
+)
+
+
+def _source_bigdog260119_dof_names() -> tuple[str, ...]:
+    root = ET.parse(SOURCE_BIGDOG260119_URDF_PATH).getroot()
+    return tuple(
+        joint.attrib["name"]
+        for joint in root.findall("joint")
+        if joint.attrib.get("type") != "fixed"
+    )
+
 
 def test_bigdog260119_tasks_are_registered() -> None:
     assert "Instinct-Bigdog260119-Rough-v0" in list_tasks()
@@ -45,6 +64,7 @@ def test_bigdog260119_cfg_uses_builtin_asset_and_position_pd_contract() -> None:
     spec = robot_cfg.spec_fn()
     assert len(spec.actuators) == 0
     assert tuple(joint.name for joint in spec.joints[1:]) == BIGDOG260119_JOINT_NAMES
+    assert BIGDOG260119_JOINT_NAMES != _source_bigdog260119_dof_names()
 
     assert robot_cfg.articulation is not None
     assert len(robot_cfg.articulation.actuators) == 1
@@ -59,6 +79,42 @@ def test_bigdog260119_cfg_uses_builtin_asset_and_position_pd_contract() -> None:
     assert action_cfg.actuator_names == BIGDOG260119_JOINT_NAMES
     assert action_cfg.scale == 0.25
     assert action_cfg.use_default_offset is True
+    assert action_cfg.preserve_order is False
+
+
+def test_bigdog260119_action_target_order_matches_mjcf_contract() -> None:
+    cfg = load_env_cfg("Instinct-Bigdog260119-Rough-Play-v0")
+    env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        env.reset()
+        action_term = env.action_manager.get_term("joint_pos")
+        assert tuple(action_term.target_names) == BIGDOG260119_JOINT_NAMES
+    finally:
+        env.close()
+
+
+def test_bigdog260119_source_checkpoint_permutation_maps_to_mjcf_contract() -> None:
+    source_joint_names = _source_bigdog260119_dof_names()
+    action_permutation = bigdog260119_source_to_mjcf_action_permutation()
+
+    assert tuple(source_joint_names[index] for index in action_permutation) == BIGDOG260119_JOINT_NAMES
+
+    source_frame = torch.arange(45)
+    mjcf_frame = source_frame[bigdog260119_source_to_mjcf_policy_frame_permutation()]
+
+    assert torch.equal(mjcf_frame[:9], source_frame[:9])
+    assert (
+        tuple(source_joint_names[index - 9] for index in mjcf_frame[9:21].tolist())
+        == BIGDOG260119_JOINT_NAMES
+    )
+    assert (
+        tuple(source_joint_names[index - 21] for index in mjcf_frame[21:33].tolist())
+        == BIGDOG260119_JOINT_NAMES
+    )
+    assert (
+        tuple(source_joint_names[index - 33] for index in mjcf_frame[33:45].tolist())
+        == BIGDOG260119_JOINT_NAMES
+    )
 
 
 def test_bigdog260119_instinct_rl_cfg_uses_him_training_semantics() -> None:
@@ -243,7 +299,7 @@ def test_bigdog260119_wrapper_observation_contract() -> None:
         assert extras["observations"]["critic"].shape == (1, 238)
 
         obs_format = wrapper.get_obs_format()
-        assert obs_format["policy"] == {"source_policy_frame": (270,)}
+        assert obs_format["policy"] == {"source_policy_history": (270,)}
         assert obs_format["critic"] == {"source_privileged_frame": (238,)}
 
         policy_frames = extras["observations"]["policy"].reshape(1, 6, 45)
@@ -264,6 +320,10 @@ def test_bigdog260119_wrapper_observation_contract() -> None:
         assert disturbance.shape == (1, 3)
         assert disturbance.device == wrapper.device
         assert torch.isfinite(disturbance).all()
+
+        next_frames = step_extras["observations"]["policy"].reshape(1, 6, 45)
+        current_frame = bigdog_mdp.bigdog260119_policy_frame(env.unwrapped)
+        assert torch.allclose(next_frames[:, 0], current_frame)
 
         reset_obs, reset_extras = wrapper.reset()
         reset_frames = reset_extras["observations"]["policy"].reshape(1, 6, 45)

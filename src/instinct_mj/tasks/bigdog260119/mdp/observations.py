@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mjlab.envs.mdp as mjlab_mdp
 import torch
+from mjlab.managers import ObservationTermCfg
 from mjlab.envs import ManagerBasedRlEnv
 
 
@@ -47,6 +48,48 @@ def bigdog260119_policy_frame(env: ManagerBasedRlEnv, command_name: str = "base_
         ),
         dim=-1,
     )
+
+
+class Bigdog260119SourcePolicyHistory:
+    """Six-frame source policy history in him_parkour order: newest frame first."""
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRlEnv):
+        self._env = env
+        self._command_name = cfg.params.get("command_name", "base_velocity")
+        self._history_length = cfg.params.get("history_length", 6)
+        self._frame_width = 45
+        self._history = torch.zeros(
+            env.num_envs,
+            self._history_length,
+            self._frame_width,
+            device=env.device,
+        )
+        self._initialized = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        if env_ids is None or isinstance(env_ids, slice):
+            self._history.zero_()
+            self._initialized.zero_()
+            return
+        self._history[env_ids] = 0.0
+        self._initialized[env_ids] = False
+
+    def __call__(self, env: ManagerBasedRlEnv, **_kwargs) -> torch.Tensor:
+        frame = bigdog260119_policy_frame(env, command_name=self._command_name)
+        uninitialized = ~self._initialized
+        if uninitialized.any():
+            self._history[uninitialized] = frame[uninitialized].unsqueeze(1).expand(
+                -1,
+                self._history_length,
+                -1,
+            )
+            self._initialized[uninitialized] = True
+
+        initialized = self._initialized
+        if initialized.any():
+            self._history[initialized, 1:] = self._history[initialized, :-1].clone()
+            self._history[initialized, 0] = frame[initialized]
+        return self._history.reshape(env.num_envs, self._history_length * self._frame_width)
 
 
 def bigdog260119_privileged_frame(

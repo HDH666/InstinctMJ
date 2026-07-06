@@ -2,6 +2,7 @@
 
 from .events import apply_source_disturbance, reset_joints_by_source_scale
 from .observations import (
+    Bigdog260119SourcePolicyHistory,
     bigdog260119_disturbance,
     bigdog260119_height_scan,
     bigdog260119_policy_frame,
@@ -27,6 +28,7 @@ from .rewards import (
 from .terminations import base_contact
 
 __all__ = [
+    "Bigdog260119SourcePolicyHistory",
     "action_rate",
     "ang_vel_xy",
     "apply_source_disturbance",
