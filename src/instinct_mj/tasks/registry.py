@@ -10,6 +10,10 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from instinct_mj.rl import InstinctRlOnPolicyRunnerCfg
 
 
+# Callable[[], ManagerBasedRlEnvCfg] 表示“一个不接收参数、调用后返回
+# ManagerBasedRlEnvCfg 的对象”。这里存的是 factory 函数，而不是已经创建好的
+# cfg 对象；这样 import task 模块时只登记“创建方法”，真正 train/play 需要时
+# 才会调用 factory 创建 env/rl cfg。
 @dataclass
 class _TaskCfg:
     env_cfg_factory: Callable[[], ManagerBasedRlEnvCfg]
@@ -21,6 +25,8 @@ class _TaskCfg:
 _REGISTRY: dict[str, _TaskCfg] = {}
 
 
+# 注册表模式：把公开的 task id 映射到一组 factory。后续训练/播放脚本只要知道
+# task id，就能找到如何创建训练环境 cfg、播放环境 cfg、RL cfg，以及可选 runner。
 def register_instinct_task(
     task_id: str,
     env_cfg_factory: Callable[[], ManagerBasedRlEnvCfg],
